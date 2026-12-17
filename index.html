@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Títeres con la mano</title>
+<style>
+body{margin:0;background:#10142b;color:#fff;font:16px system-ui,sans-serif;text-align:center;overflow:hidden}
+canvas{width:100vw;height:100vh;height:100dvh;object-fit:contain;display:block}
+p{position:fixed;top:0;left:0;right:0;margin:0;padding:10px;background:#1d2a7a}
+#rotar{display:none;position:fixed;inset:0;background:#10142b;place-content:center;font-size:24px;padding:24px}
+@media (orientation:portrait) and (pointer:coarse){#rotar{display:grid}}
+</style>
+<div id="rotar">Poné el celu en horizontal</div>
+<p id="msg">Cargando… dale permiso a la cámara</p>
+<canvas id="c" width="1280" height="720"></canvas>
+<script type="module">
+const base = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const msg = document.getElementById('msg');
+const c = document.getElementById('c'), g = c.getContext('2d');
+const video = document.createElement('video');
+video.muted = video.playsInline = true;
+let W = c.width, H = c.height;
+const puppets = {};
+
+function line(a, b, color, width) {
+  g.strokeStyle = color; g.lineWidth = width; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
+}
+function dot(p, r, color) {
+  g.fillStyle = color; g.beginPath(); g.arc(p.x, p.y, r, 0, 7); g.fill();
+}
+
+function drawPuppet(p, side, color, t) {
+  const pts = p.map(q => ({ x: (1 - q.x) * W, y: q.y * H }));
+  const far = i => Math.hypot(p[i].x - p[0].x, p[i].y - p[0].y);
+  const up = [8, 12, 16, 20].map(i => far(i) > far(i - 2) * 1.15);
+  const fist = !up.some(Boolean);
+  const peace = up[0] && up[1] && !up[2] && !up[3];
+  const s = puppets[side] ||= { shown: false, x: pts[9].x, y: pts[9].y };
+  if (up.every(Boolean)) s.shown = true;
+
+  // puntos de la mano
+  for (const [i, q] of pts.entries()) {
+    if (i) line(pts[[5, 9, 13, 17].includes(i) ? 0 : i - 1], q, '#ffffff55', 2);
+    dot(q, 5, color);
+  }
+  if (!s.shown) return;
+
+  s.x += (pts[9].x - s.x) * 0.25;
+  s.y += (pts[9].y - s.y) * 0.25;
+  const dance = peace ? Math.sin(t / 110) : 0;
+  const x = s.x + dance * 40, y = s.y + 190;
+  const tips = [4, 8, 12, 16, 20].map(i => pts[i]).sort((a, b) => a.x - b.x);
+  // cada dedo mueve una parte: cuanto más sube la punta, más sube la parte
+  const lift = tip => fist ? 0 : Math.max(-40, Math.min(70, (s.y - tip.y) * 0.4));
+
+  const head = { x, y: y + (fist ? 45 : -lift(tips[2]) * 0.3) };
+  const neck = { x: head.x, y: head.y + 40 }, hip = { x, y: y + (fist ? 100 : 130) };
+  const handL = { x: x - (fist ? 25 : 80), y: neck.y + 60 - lift(tips[0]) - dance * 50 };
+  const handR = { x: x + (fist ? 25 : 80), y: neck.y + 60 - lift(tips[4]) + dance * 50 };
+  const footL = { x: x - 45, y: hip.y + (fist ? 30 : 90 - lift(tips[1]) * 0.6) };
+  const footR = { x: x + 45, y: hip.y + (fist ? 30 : 90 - lift(tips[3]) * 0.6) };
+
+  [handL, footL, head, footR, handR].forEach((part, i) => line(tips[i], part, '#ffffffaa', 1.5));
+  line(neck, hip, color, 46);
+  for (const h of [handL, handR]) { line(neck, h, color, 14); dot(h, 13, '#ffd9b3'); }
+  for (const f of [footL, footR]) { line(hip, f, '#eee', 14); dot(f, 15, '#c22'); }
+  dot(head, 44, '#ffd9b3');
+  for (const dx of [-15, 15]) {
+    const eye = { x: head.x + dx, y: head.y - 6 };
+    if (fist) line({ x: eye.x - 7, y: eye.y }, { x: eye.x + 7, y: eye.y }, '#222', 4);
+    else { dot(eye, 9, '#fff'); dot(eye, 4, '#222'); }
+  }
+  g.strokeStyle = '#922'; g.lineWidth = 4; g.beginPath();
+  g.arc(head.x, head.y + 14, peace ? 16 : 10, 0, fist ? 0.01 : Math.PI); g.stroke();
+  if (fist) { g.fillStyle = '#fff'; g.font = '40px system-ui'; g.fillText('z z z', head.x + 45, head.y - 40); }
+}
+
+try {
+  const { HandLandmarker, FilesetResolver } = await import(base + '/vision_bundle.mjs');
+  const files = await FilesetResolver.forVisionTasks(base + '/wasm');
+  const hands = await HandLandmarker.createFromOptions(files, {
+    baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task' },
+    runningMode: 'VIDEO', numHands: 2
+  });
+  video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } } });
+  await video.play();
+  const fit = () => { W = c.width = video.videoWidth; H = c.height = video.videoHeight; };
+  fit(); video.onresize = fit;
+  msg.textContent = 'Abrí la mano: aparece el títere. Puño: se duerme. Dos dedos en V: baila.';
+
+  (function frame(t = 0) {
+    const res = hands.detectForVideo(video, performance.now());
+    g.save(); g.translate(W, 0); g.scale(-1, 1); g.drawImage(video, 0, 0, W, H); g.restore();
+    g.fillStyle = '#10142bb0'; g.fillRect(0, 0, W, H);
+    const seen = [];
+    res.landmarks.forEach((p, i) => {
+      // con la imagen sin espejar, "Left" es la mano derecha de quien está frente a la cámara
+      const side = res.handedness[i][0].categoryName === 'Left' ? 'der' : 'izq';
+      seen.push(side);
+      drawPuppet(p, side, side === 'der' ? '#e8a020' : '#2bb3a3', t);
+    });
+    for (const side in puppets) if (!seen.includes(side)) delete puppets[side];
+    requestAnimationFrame(frame);
+  })();
+} catch (e) {
+  msg.textContent = 'No se pudo iniciar. Revisá internet y el permiso de cámara. (' + e.message + ')';
+}
+</script>
+</html>
